@@ -4,17 +4,49 @@
     <meta charset="UTF-8">
     <link rel="stylesheet" type="text/css" href="./styles.css">
     <title>系统资源监控</title>
+    <style>
+      /* 均线显示/隐藏控制 */
+      .hide-ma .col-10, 
+      .hide-ma .col-20, 
+      .hide-ma .col-60 {
+        display: none;
+      }
+      #ma-toggle {
+        background-color: #222 !important;
+        color: #0f0 !important;
+        border: 0.8px solid #444;
+        border-radius: 3px;
+        padding: 1px 4px;
+        font-size: 8px;
+        cursor: pointer;
+        outline: none;
+        margin-left: 5px;
+        font-weight: bold;
+      }
+      #ma-toggle.ma-off {
+        color: #fff !important;
+      }
+      .header-row {
+        display: flex;
+        align-items: center;
+      }
+    </style>
   </head>
   <body>
 
     <table id="table">
         <tr>
-          <td class="tdStart">进程</td>
+          <td class="tdStart">
+            <div class="header-row">
+              <span>进程</span>
+              <button id="ma-toggle">MA</button>
+            </div>
+          </td>
           <td class="tdCenter">CPU</td>
           <td class="tdCenter">磁盘</td>
-          <td class="tdEnd col-10">10</td>
-          <td class="tdEnd col-20">20</td>
-          <td class="tdEnd col-60">60</td>
+          <td class="tdEnd col-10">MA5</td>
+          <td class="tdEnd col-20">MA10</td>
+          <td class="tdEnd col-60">MA20</td>
         </tr>
     </table>
 

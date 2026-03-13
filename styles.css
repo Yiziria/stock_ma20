@@ -1,12 +1,12 @@
 body {
     background: #fcfafa;
     color: rgb(10, 10, 10);
-    font-size: 12px; /* 设置body的字体大小 */
+    font-size: 12px; /* 设置 body 的字体大小 */
 }
 
 table {
     width: 100%;
-    font-size: 10px; /* 将表格的字体大小设置为10px */
+    font-size: 10px; /* 将表格的字体大小设置为 10px */
 }
 
 #table {
@@ -20,7 +20,7 @@ table {
     overflow: hidden;
     text-overflow: ellipsis;
     padding: 8px 4px;
-    font-size: 9px; /* 将表格单元格的字体大小设置为12px */
+    font-size: 9px; /* 将表格单元格的字体大小设置为 12px */
 }
 
 td {
@@ -68,9 +68,9 @@ input {
     border: none;
 }
 
-
-/* 隐藏10、20、60三列 */
-.col-10, .col-20, .col-60 {
+/* 隐藏均线列（MA5, MA10, MA20） */
+.hide-ma .col-10, 
+.hide-ma .col-20, 
+.hide-ma .col-60 {
     display: none;
 }
-
