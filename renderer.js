@@ -1,6 +1,15 @@
 // 导入 electron 的 ipcRenderer 模块
 const { ipcRenderer } = require('electron')
 
+const REALTIME_REFRESH_INTERVAL = 3000;
+const HIDDEN_MARKET_INDICES_KEY = 'hidden_market_indices';
+const MARKET_INDEX_CONFIG = {
+    SH000001: { name: '沪', code: 'SH000001', current: 'market-sh-current', percent: 'market-sh-percent' },
+    SZ399001: { name: '深', code: 'SZ399001', current: 'market-sz-current', percent: 'market-sz-percent' },
+    SZ399006: { name: '创', code: 'SZ399006', current: 'market-cy-current', percent: 'market-cy-percent' }
+};
+let marketOverviewRequestInFlight = false;
+
 // 从 localStorage 中获取'codes'和'names'的数据
 let codes = getStorageData('codes')
 let names = getStorageData('names')
@@ -9,6 +18,9 @@ console.log('启动时加载的数据:', {codes, names}); // 调试信息
 
 // 初始化界面边界
 initBounds();
+
+applyMarketIndexVisibility();
+refreshMarketOverview();
 
 // 如果 codes 和 names 数组都非空，则获取股票数据
 if(codes.length > 0 && names.length > 0){
@@ -25,6 +37,121 @@ function getStorageData(key) {
     } else {
         return data.split(',');
     }
+}
+
+function findMarketIndexConfig(value) {
+    const normalized = String(value || '').toUpperCase();
+    return Object.values(MARKET_INDEX_CONFIG).find(config =>
+        value === config.name || normalized === config.code
+    );
+}
+
+function getHiddenMarketIndices() {
+    try {
+        const stored = JSON.parse(localStorage.getItem(HIDDEN_MARKET_INDICES_KEY) || '[]');
+        return new Set(
+            Array.isArray(stored)
+                ? stored.filter(code => MARKET_INDEX_CONFIG[code])
+                : []
+        );
+    } catch (error) {
+        console.warn('读取大盘指数显示状态失败:', error);
+        return new Set();
+    }
+}
+
+function saveHiddenMarketIndices(hiddenIndices) {
+    localStorage.setItem(HIDDEN_MARKET_INDICES_KEY, JSON.stringify([...hiddenIndices]));
+}
+
+function applyMarketIndexVisibility() {
+    const hiddenIndices = getHiddenMarketIndices();
+    document.querySelectorAll('tr[data-market-index="true"]').forEach(row => {
+        row.hidden = hiddenIndices.has(row.dataset.marketSymbol);
+    });
+}
+
+function setMarketIndexVisible(config, visible) {
+    const hiddenIndices = getHiddenMarketIndices();
+    if (visible) {
+        hiddenIndices.delete(config.code);
+    } else {
+        hiddenIndices.add(config.code);
+    }
+    saveHiddenMarketIndices(hiddenIndices);
+    applyMarketIndexVisibility();
+}
+
+function formatMarketValue(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toFixed(2) : '--';
+}
+
+function updateMarketIndex(index) {
+    const config = MARKET_INDEX_CONFIG[index.symbol];
+    if (!config) {
+        return;
+    }
+
+    const currentElement = document.getElementById(config.current);
+    const percentElement = document.getElementById(config.percent);
+    const percent = Number(index.percent);
+
+    if (!currentElement || !percentElement) {
+        return;
+    }
+
+    currentElement.textContent = formatMarketValue(index.current);
+    if (!Number.isFinite(percent)) {
+        percentElement.textContent = '--';
+        percentElement.classList.remove('stock-up', 'stock-down', 'stock-unchanged');
+        return;
+    }
+
+    const prefix = percent > 0 ? '+' : '';
+    percentElement.textContent = `${prefix}${percent.toFixed(2)}%`;
+    percentElement.classList.remove('stock-up', 'stock-down', 'stock-unchanged');
+    percentElement.classList.add(percent > 0 ? 'stock-up' : percent < 0 ? 'stock-down' : 'stock-unchanged');
+}
+
+function updateMarketBreadth(breadth) {
+    if (!breadth) {
+        return;
+    }
+
+    const up = Number(breadth.up);
+    const down = Number(breadth.down);
+    const flat = Number(breadth.flat);
+    document.getElementById('market-up-count').textContent = Number.isFinite(up) ? up.toLocaleString('zh-CN') : '--';
+    document.getElementById('market-down-count').textContent = Number.isFinite(down) ? down.toLocaleString('zh-CN') : '--';
+    document.getElementById('market-flat-count').textContent = Number.isFinite(flat) ? flat.toLocaleString('zh-CN') : '--';
+
+    if (Number.isFinite(Number(breadth.timestamp))) {
+        const time = new Date(Number(breadth.timestamp));
+        document.querySelector('.market-breadth').title = `沪深两市涨跌平家数 · ${time.toLocaleTimeString('zh-CN', { hour12: false })}`;
+    }
+}
+
+function refreshMarketOverview() {
+    if (marketOverviewRequestInFlight) {
+        return;
+    }
+
+    marketOverviewRequestInFlight = true;
+    ipcRenderer.invoke('get-market-overview')
+        .then((overview) => {
+            if (!overview) {
+                return;
+            }
+            overview.indices.forEach(updateMarketIndex);
+            updateMarketBreadth(overview.breadth);
+        })
+        .catch((error) => {
+            console.error('获取大盘行情失败:', error);
+        })
+        .finally(() => {
+            marketOverviewRequestInFlight = false;
+        });
 }
 
 // 存储当前值等于 MA60 的股票信息
@@ -47,8 +174,10 @@ function updateStockData(stock) {
     }
 
     // 获取对应的单元格
+    let tdSymbol = tr.querySelector(`td#${symbol}symbol`);
     let tdCurrent = tr.querySelector(`td#${symbol}current`);
     let tdPercent = tr.querySelector(`td#${symbol}percent`);
+    let tdProfit = tr.querySelector(`td#${symbol}profit`);
     let tdMA5 = tr.querySelector(`td#${symbol}ma5`);
     let tdMA10 = tr.querySelector(`td#${symbol}ma10`);
     let tdMA20 = tr.querySelector(`td#${symbol}ma20`);
@@ -57,12 +186,69 @@ function updateStockData(stock) {
     if (stock) {
         // 更新单元格内容，若数据不存在则显示'N/A'
         tdCurrent.innerHTML = stock['current'] !== undefined ? stock['current'] : 'N/A';
-        tdPercent.innerHTML = stock['percent'] !== undefined ? stock['percent'] + '%' : 'N/A';
+        
+        // 更新涨幅百分比并设置颜色
+        if (stock['percent'] !== undefined) {
+            const percentValue = stock['percent'];
+            tdPercent.innerHTML = percentValue + '%';
+            
+            // 移除旧的颜色类
+            tdPercent.classList.remove('stock-up', 'stock-down', 'stock-unchanged');
+            
+            // 根据涨幅设置颜色类
+            if (percentValue > 0) {
+                tdPercent.classList.add('stock-up'); // 涨 - 红色
+            } else if (percentValue < 0) {
+                tdPercent.classList.add('stock-down'); // 跌 - 绿色
+            } else {
+                tdPercent.classList.add('stock-unchanged'); // 不涨不跌 - 保持原色
+            }
+        } else {
+            tdPercent.innerHTML = 'N/A';
+        }
+        
+        // 更新盈亏显示
+        updateProfitDisplay(symbol, stock['current'], tdSymbol, tdProfit);
         
         // 检查当前股价是否触达均线并添加提醒
         checkForAlerts(stock['current'], stock['ma5'], stock['ma10'], stock['ma20'], symbol);
         // 检查提醒价
         checkAlertPrice(stock['current'], symbol);
+    }
+}
+
+// 更新盈亏显示
+function updateProfitDisplay(symbol, currentPrice, tdSymbol, tdProfit) {
+    if (!currentPrice || isNaN(currentPrice)) {
+        return;
+    }
+    
+    // 获取成本价和持股数
+    const costPrice = parseFloat(localStorage.getItem(symbol + '_cost_price'));
+    const shares = parseInt(localStorage.getItem(symbol + '_cost_shares'));
+    
+    console.log(`盈亏检查 ${symbol}: costPrice=${costPrice}, shares=${shares}, currentPrice=${currentPrice}`);
+    
+    if (!costPrice || !shares) {
+        // 没有设置成本价，不显示盈亏
+        if (tdSymbol) {
+            tdSymbol.innerHTML = names[codes.indexOf(symbol)] || symbol;
+        }
+        return;
+    }
+    
+    // 计算盈亏：(当前价 - 成本价) * 持股数
+    const profit = (currentPrice - costPrice) * shares;
+    const profitSign = profit >= 0 ? '+' : '';
+    const profitClass = profit >= 0 ? 'profit-up' : 'profit-down';
+    
+    console.log(`盈亏计算 ${symbol}: profit=${profit}, class=${profitClass}`);
+    
+    // 更新股票名称显示，格式：股票名称 (+/-盈亏)
+    const stockName = names[codes.indexOf(symbol)] || symbol;
+    if (tdSymbol) {
+        tdSymbol.innerHTML = `${stockName}<span class="profit-display ${profitClass}">(${profitSign}${profit.toFixed(0)})</span>`;
+        console.log(`已更新盈亏显示：${tdSymbol.innerHTML}`);
     }
 }
 
@@ -140,12 +326,15 @@ function startMACalculation() {
 // 启动计算
 startMACalculation();
 
-// 每 3 秒获取股票数据（如果需要）
+// 每 3 秒同步刷新大盘和自选股数据
 setInterval(() => {
-    if (isMarketOpen() && codes.length > 0) {
-        getStockData(false, codes.join(',')); // 获取股票数据
+    if (isMarketOpen()) {
+        refreshMarketOverview();
+        if (codes.length > 0) {
+            getStockData(false, codes.join(',')); // 获取股票数据
+        }
     }
-}, 3000);
+}, REALTIME_REFRESH_INTERVAL);
 
 // 获取股票数据
 function getStockData(needCreate, symbols) {
@@ -329,90 +518,105 @@ function updateMA60InTable(symbol, maList, scales) {
 let input = document.getElementById('input');
 let inputVisible = false;
 
+function addStocksFromCommand(keys) {
+    console.log('解析输入命令:', keys); // 调试信息
+    let isHeld = keys.includes('h'); // 检查是否有 'h'
+    // 判断最后一个参数是否为浮点数（提醒价）
+    let lastParam = keys[keys.length - 1];
+    let alertPrice = null;
+    if (!isNaN(parseFloat(lastParam)) && isFinite(lastParam)) {
+        alertPrice = parseFloat(lastParam);
+    }
+    // 处理参数
+    let startIdx = 1;
+    let endIdx = keys.length - (alertPrice !== null ? 1 : 0) - (isHeld ? 1 : 0);
+    console.log(`参数处理：startIdx=${startIdx}, endIdx=${endIdx}, isHeld=${isHeld}, alertPrice=${alertPrice}`); // 调试信息
+    for (let i = startIdx; i < endIdx - 1; i += 2) {
+        let name = keys[i];
+        let code = keys[i + 1];
+        console.log(`处理股票：name=${name}, code=${code}`); // 调试信息
+        console.log(`条件检查：name=${name}, code=${code}, name 存在=${!!name}, code 存在=${!!code}`); // 调试信息
+        if (name && code) {
+            console.log('进入条件分支'); // 调试信息
+            let index = codes.indexOf(code);
+            console.log(`查找股票代码 ${code} 的索引：${index}`); // 调试信息
+            console.log(`索引判断：index=${index}, index === -1 = ${index === -1}`); // 调试信息
+            if (index === -1) {
+                // 如果股票不在列表中，添加股票
+                console.log(`添加新股票：${name} (${code})`); // 调试信息
+                names.push(name);
+                codes.push(code);
+                if (isHeld) {
+                    localStorage.setItem(code + '_held', 'true'); // 标记为持仓股票
+                }
+                if (alertPrice !== null) {
+                    localStorage.setItem(code + '_alert_price', alertPrice);
+                }
+                console.log(`调用 getStockData 获取数据：${code}`); // 调试信息
+                getStockData(true, code);
+            } else {
+                console.log(`股票 ${code} 已存在，强制刷新数据`); // 调试信息
+                if (isHeld) {
+                    localStorage.setItem(code + '_held', 'true');
+                    updateStockRowHighlight(code);
+                }
+                if (alertPrice !== null) {
+                    localStorage.setItem(code + '_alert_price', alertPrice);
+                }
+                // 强制刷新现有股票数据
+                getStockData(true, code);
+            }
+        }
+    }
+}
+
 // 监听输入框的键盘事件
 input.addEventListener('keydown', (e) => {
     if (e.key == "Enter") {
         let value = e.target.value;
         console.log('输入框值:', value); // 调试信息
-        let keys = value.split(' ');
+        let keys = value.trim().split(/\s+/);
         if (keys[0] == 'add' && keys.length > 2) {
-            console.log('解析输入命令:', keys); // 调试信息
-            let isHeld = keys.includes('h'); // 检查是否有 'h'
-            // 判断最后一个参数是否为浮点数（提醒价）
-            let lastParam = keys[keys.length - 1];
-            let alertPrice = null;
-            if (!isNaN(parseFloat(lastParam)) && isFinite(lastParam)) {
-                alertPrice = parseFloat(lastParam);
-            }
-            // 处理参数
-            let startIdx = 1;
-            let endIdx = keys.length - (alertPrice !== null ? 1 : 0) - (isHeld ? 1 : 0);
-            console.log(`参数处理：startIdx=${startIdx}, endIdx=${endIdx}, isHeld=${isHeld}, alertPrice=${alertPrice}`); // 调试信息
-            for (let i = startIdx; i < endIdx - 1; i += 2) {
-                let name = keys[i];
-                let code = keys[i + 1];
-                console.log(`处理股票：name=${name}, code=${code}`); // 调试信息
-                console.log(`条件检查：name=${name}, code=${code}, name 存在=${!!name}, code 存在=${!!code}`); // 调试信息
-                if (name && code) {
-                    console.log('进入条件分支'); // 调试信息
-                    let index = codes.indexOf(code);
-                    console.log(`查找股票代码 ${code} 的索引：${index}`); // 调试信息
-                    console.log(`索引判断：index=${index}, index === -1 = ${index === -1}`); // 调试信息
-                    if (index === -1) {
-                        // 如果股票不在列表中，添加股票
-                        console.log(`添加新股票：${name} (${code})`); // 调试信息
-                        names.push(name);
-                        codes.push(code);
-                        if (isHeld) {
-                            localStorage.setItem(code + '_held', 'true'); // 标记为持仓股票
-                        }
-                        if (alertPrice !== null) {
-                            localStorage.setItem(code + '_alert_price', alertPrice);
-                        }
-                        console.log(`调用 getStockData 获取数据：${code}`); // 调试信息
-                        getStockData(true, code);
-                    } else {
-                        console.log(`股票 ${code} 已存在，强制刷新数据`); // 调试信息
-                        if (isHeld) {
-                            localStorage.setItem(code + '_held', 'true');
-                            updateStockRowHighlight(code);
-                        }
-                        if (alertPrice !== null) {
-                            localStorage.setItem(code + '_alert_price', alertPrice);
-                        }
-                        // 强制刷新现有股票数据
-                        getStockData(true, code);
-                    }
-                }
+            const marketIndex = findMarketIndexConfig(keys[2]);
+            if (marketIndex) {
+                setMarketIndexVisible(marketIndex, true);
+            } else {
+                addStocksFromCommand(keys);
             }
             sortTableByHeldStatus();
         } else if (keys[0] == 'remove' && keys.length > 1) {
-            let index = names.indexOf(keys[1]);
-            if (index !== -1) {
-                let code = codes[index];
-                names.splice(index, 1);
-                codes.splice(index, 1);
-                
-                // 通过股票代码查找并删除对应的表格行
-                let targetRow = document.querySelector(`#table tr td[id^="${code}"]`);
-                if (targetRow) {
-                    targetRow.parentNode.remove();
+            const marketIndex = findMarketIndexConfig(keys[1]);
+            if (marketIndex) {
+                setMarketIndexVisible(marketIndex, false);
+            } else {
+                let index = names.indexOf(keys[1]);
+                if (index !== -1) {
+                    let code = codes[index];
+                    names.splice(index, 1);
+                    codes.splice(index, 1);
+                    
+                    // 通过股票代码查找并删除对应的表格行
+                    let targetRow = document.querySelector(`#table tr td[id^="${code}"]`);
+                    if (targetRow) {
+                        targetRow.parentNode.remove();
+                    }
+                    
+                    // 移除相关 localStorage
+                    localStorage.removeItem(code + '_alert_price');
+                    localStorage.removeItem(code + '_alerted');
+                    localStorage.removeItem(code + '_held'); // 清理持仓标记
+                    
+                    getStockData(false, codes.join(','));
                 }
-                
-                // 移除相关 localStorage
-                localStorage.removeItem(code + '_alert_price');
-                localStorage.removeItem(code + '_alerted');
-                localStorage.removeItem(code + '_held'); // 清理持仓标记
-                
-                getStockData(false, codes.join(','));
             }
         } else if (keys[0] == 'clear') {
             names = [];
             codes = [];
             let table = document.getElementById('table');
-            let length = table.childNodes.length;
-            for (let i = 2; i < length; i++) {
-                table.removeChild(table.childNodes[2]);
+            for (let i = table.rows.length - 1; i > 0; i--) {
+                if (table.rows[i].dataset.marketIndex !== 'true') {
+                    table.deleteRow(i);
+                }
             }
             // 清除所有提醒价和已提醒标记
             Object.keys(localStorage).forEach(key => {
@@ -440,15 +644,17 @@ function updateStockRowHighlight(symbol) {
 function sortTableByHeldStatus() {
     let table = document.getElementById('table');
     let rows = Array.from(table.querySelectorAll('tr')).slice(1); // 跳过表头
+    let marketIndexRows = rows.filter(row => row.dataset.marketIndex === 'true');
     let heldRows = rows.filter(row => row.classList.contains('held-stock'));
-    let nonHeldRows = rows.filter(row => !row.classList.contains('held-stock'));
+    let nonHeldRows = rows.filter(row => row.dataset.marketIndex !== 'true' && !row.classList.contains('held-stock'));
 
     // 清空表格
     while (table.rows.length > 1) {
         table.deleteRow(1);
     }
 
-    // 先添加高亮行，再添加非高亮行
+    // 指数行固定在最上方，其后是高亮股票和普通股票
+    marketIndexRows.forEach(row => table.appendChild(row));
     heldRows.forEach(row => table.appendChild(row));
     nonHeldRows.forEach(row => table.appendChild(row));
 }
@@ -467,6 +673,7 @@ function createStockTr(stock) {
     let tr = document.createElement('tr');
 
     let tdSymbol = document.createElement('td');
+    tdSymbol.setAttribute('id', symbol + 'symbol');
     tdSymbol.innerHTML = stockName;
     tdSymbol.className = 'tdStart';
 
@@ -564,6 +771,591 @@ if (maToggleButton) {
         }
     }
 }
+
+// 主题切换功能（深色/浅色模式）
+let darkMode = false;
+const themeToggleButton = document.getElementById('theme-toggle');
+
+if (themeToggleButton) {
+    themeToggleButton.addEventListener('click', () => {
+        darkMode = !darkMode;
+        if (darkMode) {
+            body.classList.add('dark-mode');
+            themeToggleButton.textContent = '☀️';
+        } else {
+            body.classList.remove('dark-mode');
+            themeToggleButton.textContent = '🌙';
+        }
+        localStorage.setItem('dark_mode', darkMode ? 'true' : 'false');
+    });
+
+    // 从 localStorage 恢复主题状态
+    const savedDarkMode = localStorage.getItem('dark_mode');
+    if (savedDarkMode !== null) {
+        darkMode = savedDarkMode === 'true';
+        if (darkMode) {
+            body.classList.add('dark-mode');
+            themeToggleButton.textContent = '☀️';
+        }
+    }
+}
+
+// 字体大小调整功能 - 使用 setTimeout 确保 DOM 已加载
+let fontSize = parseFloat(localStorage.getItem('font_size')) || 10;
+
+function updateFontSize() {
+    const table = document.getElementById('table');
+    const marketOverview = document.getElementById('market-overview');
+    if (table) {
+        table.style.fontSize = fontSize + 'px';
+    }
+    if (marketOverview) {
+        marketOverview.style.fontSize = `${Math.max(6, Math.round(fontSize * 0.85 * 10) / 10)}px`;
+    }
+    localStorage.setItem('font_size', fontSize);
+    console.log('字体大小已更新:', fontSize);
+}
+
+// 等待 DOM 加载完成后再绑定事件
+setTimeout(() => {
+    const fontDecreaseButton = document.getElementById('font-decrease');
+    const fontIncreaseButton = document.getElementById('font-increase');
+
+    console.log('找到按钮:', fontDecreaseButton, fontIncreaseButton);
+
+    if (fontDecreaseButton) {
+        fontDecreaseButton.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (fontSize > 6) {
+                fontSize -= 1;
+                updateFontSize();
+            }
+        });
+    }
+
+    if (fontIncreaseButton) {
+        fontIncreaseButton.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (fontSize < 20) {
+                fontSize += 1;
+                updateFontSize();
+            }
+        });
+    }
+
+    // 初始化字体大小
+    updateFontSize();
+}, 100);
+
+// ============ 右键菜单和提醒价功能 ============
+
+let currentRightClickSymbol = null; // 当前右键选中的股票代码
+let currentRightClickName = null; // 当前右键选中的股票名称
+const contextMenu = document.getElementById('context-menu');
+const alertPriceModal = document.getElementById('alert-price-modal');
+const alertStockNameLabel = document.getElementById('alert-stock-name');
+const alertStockCodeInput = document.getElementById('alert-stock-code');
+const alertPriceInput = document.getElementById('alert-price-input');
+const alertCancelBtn = document.getElementById('alert-cancel');
+const alertConfirmBtn = document.getElementById('alert-confirm');
+
+// ============ 成本价功能 ============
+
+const costPriceModal = document.getElementById('cost-price-modal');
+const costStockNameLabel = document.getElementById('cost-stock-name');
+const costStockCodeInput = document.getElementById('cost-stock-code');
+const costPriceInput = document.getElementById('cost-price-input');
+const costSharesInput = document.getElementById('cost-shares-input');
+const costCancelBtn = document.getElementById('cost-cancel');
+const costConfirmBtn = document.getElementById('cost-confirm');
+
+// ============ 删除股票功能 ============
+
+const removeConfirmModal = document.getElementById('remove-confirm-modal');
+const removeStockNameLabel = document.getElementById('remove-stock-name');
+const removeCancelBtn = document.getElementById('remove-cancel');
+const removeConfirmBtn = document.getElementById('remove-confirm');
+
+// 点击右键菜单中的"删除股票"选项
+document.getElementById('context-remove-stock').addEventListener('click', () => {
+    if (currentRightClickSymbol) {
+        // 显示确认弹窗
+        removeStockNameLabel.textContent = `${currentRightClickName} (${currentRightClickSymbol})`;
+        removeConfirmModal.classList.add('show');
+    }
+    contextMenu.style.display = 'none';
+});
+
+// 删除取消按钮
+if (removeCancelBtn) {
+    removeCancelBtn.addEventListener('click', () => {
+        removeConfirmModal.classList.remove('show');
+        currentRightClickSymbol = null;
+        currentRightClickName = null;
+    });
+}
+
+// 删除确认按钮
+if (removeConfirmBtn) {
+    removeConfirmBtn.addEventListener('click', () => {
+        confirmRemoveStock();
+    });
+}
+
+// 删除弹窗中按回车确认
+if (removeConfirmBtn) {
+    removeConfirmBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            confirmRemoveStock();
+        }
+    });
+}
+
+// 点击删除弹窗背景关闭
+if (removeConfirmModal) {
+    removeConfirmModal.addEventListener('click', (e) => {
+        if (e.target === removeConfirmModal) {
+            removeConfirmModal.classList.remove('show');
+            currentRightClickSymbol = null;
+            currentRightClickName = null;
+        }
+    });
+}
+
+// 确认删除股票
+function confirmRemoveStock() {
+    if (!currentRightClickSymbol) {
+        alert('未选择股票');
+        return;
+    }
+    
+    const symbol = currentRightClickSymbol;
+    const name = currentRightClickName;
+    
+    // 从数组中移除
+    const index = codes.indexOf(symbol);
+    if (index !== -1) {
+        names.splice(index, 1);
+        codes.splice(index, 1);
+        
+        // 删除表格行
+        const targetRow = document.querySelector(`#table tr td[id^="${symbol}"]`);
+        if (targetRow) {
+            targetRow.parentNode.remove();
+        }
+        
+        // 移除相关 localStorage
+        localStorage.removeItem(symbol + '_alert_price');
+        localStorage.removeItem(symbol + '_alerted');
+        localStorage.removeItem(symbol + '_held');
+        localStorage.removeItem(symbol + '_cost_price');
+        localStorage.removeItem(symbol + '_cost_shares');
+        
+        // 更新 localStorage
+        localStorage.setItem('codes', codes.join(','));
+        localStorage.setItem('names', names.join(','));
+        
+        console.log(`已删除股票：${name} (${symbol})`);
+    }
+    
+    // 关闭弹窗
+    removeConfirmModal.classList.remove('show');
+    currentRightClickSymbol = null;
+    currentRightClickName = null;
+}
+
+// 点击右键菜单中的"设置成本价"选项
+document.getElementById('context-add-cost').addEventListener('click', () => {
+    if (currentRightClickSymbol) {
+        // 获取已有的成本价和持股数
+        const existingCost = localStorage.getItem(currentRightClickSymbol + '_cost_price');
+        const existingShares = localStorage.getItem(currentRightClickSymbol + '_cost_shares');
+        
+        // 显示弹窗
+        costStockNameLabel.textContent = `股票：${currentRightClickName}`;
+        costStockCodeInput.value = currentRightClickSymbol;
+        costPriceInput.value = existingCost || '';
+        costSharesInput.value = existingShares || '';
+        costPriceModal.classList.add('show');
+        costPriceInput.focus();
+    }
+    contextMenu.style.display = 'none';
+});
+
+// 成本价取消按钮
+if (costCancelBtn) {
+    costCancelBtn.addEventListener('click', () => {
+        costPriceModal.classList.remove('show');
+        currentRightClickSymbol = null;
+        currentRightClickName = null;
+    });
+}
+
+// 成本价确认按钮
+if (costConfirmBtn) {
+    costConfirmBtn.addEventListener('click', () => {
+        saveCostPrice();
+    });
+}
+
+// 成本价弹窗中按回车确认
+if (costPriceInput) {
+    costPriceInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            saveCostPrice();
+        }
+    });
+}
+
+// 点击成本价弹窗背景关闭
+if (costPriceModal) {
+    costPriceModal.addEventListener('click', (e) => {
+        if (e.target === costPriceModal) {
+            costPriceModal.classList.remove('show');
+            currentRightClickSymbol = null;
+            currentRightClickName = null;
+        }
+    });
+}
+
+// 保存成本价
+function saveCostPrice() {
+    const costPrice = costPriceInput.value.trim();
+    const shares = costSharesInput.value.trim();
+    
+    if (!costPrice || isNaN(parseFloat(costPrice))) {
+        alert('请输入有效的成本价');
+        return;
+    }
+    
+    if (!shares || isNaN(parseInt(shares))) {
+        alert('请输入有效的持股数');
+        return;
+    }
+    
+    if (!currentRightClickSymbol) {
+        alert('未选择股票');
+        return;
+    }
+    
+    // 保存成本价和持股数到 localStorage
+    localStorage.setItem(currentRightClickSymbol + '_cost_price', costPrice);
+    localStorage.setItem(currentRightClickSymbol + '_cost_shares', shares);
+    
+    console.log(`已设置 ${currentRightClickName} (${currentRightClickSymbol}) 的成本价为 ${costPrice}, 持股数 ${shares}`);
+    
+    // 关闭弹窗
+    costPriceModal.classList.remove('show');
+    currentRightClickSymbol = null;
+    currentRightClickName = null;
+}
+
+// ============ 铃铛图标和提醒价列表功能 ============
+
+const alertBellBtn = document.getElementById('alert-bell');
+const alertListModal = document.getElementById('alert-list-modal');
+const alertListContent = document.getElementById('alert-list-content');
+const alertListCloseBtn = document.getElementById('alert-list-close');
+const alertListSaveBtn = document.getElementById('alert-list-save');
+
+// 存储待删除的提醒价
+let pendingDeleteAlerts = [];
+
+// 点击铃铛图标显示提醒价列表
+if (alertBellBtn) {
+    alertBellBtn.addEventListener('click', () => {
+        showAlertList();
+    });
+}
+
+// 关闭提醒价列表
+if (alertListCloseBtn) {
+    alertListCloseBtn.addEventListener('click', () => {
+        alertListModal.classList.remove('show');
+        pendingDeleteAlerts = []; // 清空待删除列表
+    });
+}
+
+// 保存删除操作
+if (alertListSaveBtn) {
+    alertListSaveBtn.addEventListener('click', () => {
+        saveDeleteAlerts();
+    });
+}
+
+// 点击弹窗背景关闭
+if (alertListModal) {
+    alertListModal.addEventListener('click', (e) => {
+        if (e.target === alertListModal) {
+            alertListModal.classList.remove('show');
+            pendingDeleteAlerts = []; // 清空待删除列表
+        }
+    });
+}
+
+// 显示提醒价列表
+function showAlertList() {
+    const alertList = [];
+    // 不要重置 pendingDeleteAlerts，保留之前的删除标记
+    
+    // 遍历 localStorage 查找所有设置了提醒价的股票
+    Object.keys(localStorage).forEach(key => {
+        if (key.endsWith('_alert_price')) {
+            const symbol = key.replace('_alert_price', '');
+            const price = localStorage.getItem(key);
+            const idx = codes.indexOf(symbol);
+            const name = names[idx] || symbol;
+            alertList.push({ symbol, name, price });
+        }
+    });
+    
+    // 生成列表 HTML
+    if (alertList.length === 0) {
+        alertListContent.innerHTML = '<div style="text-align: center; color: #999; padding: 20px;">暂无设置提醒价的股票</div>';
+    } else {
+        let html = '<div id="alert-list-items" style="display: flex; flex-direction: column; gap: 8px;">';
+        alertList.forEach(item => {
+            const isPendingDelete = pendingDeleteAlerts.includes(item.symbol);
+            const bgColor = isPendingDelete ? '#ffcccc' : (darkMode ? '#3a3a3a' : '#f5f5f5');
+            const textColor = isPendingDelete ? '#999' : (darkMode ? '#fff' : '#333');
+            const strikeStyle = isPendingDelete ? 'text-decoration: line-through; opacity: 0.6;' : '';
+            html += `
+                <div class="alert-item" style="display: flex; justify-content: space-between; align-items: center; padding: 8px; background: ${bgColor}; border-radius: 4px; ${strikeStyle}" data-symbol="${item.symbol}">
+                    <div style="flex: 1;">
+                        <div style="font-weight: bold; font-size: 12px; color: ${textColor};">${item.name}</div>
+                        <div style="font-size: 10px; color: ${darkMode ? '#aaa' : '#666'};">${item.symbol}</div>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="font-size: 12px; color: ${darkMode ? '#6db3ff' : '#007bff'};">提醒价：¥${item.price}</div>
+                        <button class="remove-btn" data-symbol="${item.symbol}" style="width: 24px; height: 24px; border: none; border-radius: 50%; background: #ff4444; color: white; cursor: pointer; font-size: 16px; line-height: 1; display: flex; align-items: center; justify-content: center;">−</button>
+                    </div>
+                </div>
+            `;
+        });
+        html += '</div>';
+        alertListContent.innerHTML = html;
+        
+        // 使用事件委托绑定到 alertListContent 上
+        alertListContent.onclick = function(e) {
+            const btn = e.target.closest('.remove-btn');
+            if (btn) {
+                e.stopPropagation();
+                const symbol = btn.getAttribute('data-symbol');
+                console.log('点击删除按钮:', symbol);
+                toggleDeleteAlert(symbol);
+            }
+        };
+    }
+    
+    // 显示弹窗
+    alertListModal.classList.add('show');
+}
+
+// 切换删除标记
+function toggleDeleteAlert(symbol) {
+    const index = pendingDeleteAlerts.indexOf(symbol);
+    if (index === -1) {
+        pendingDeleteAlerts.push(symbol);
+    } else {
+        pendingDeleteAlerts.splice(index, 1);
+    }
+    // 重新渲染列表
+    showAlertList();
+}
+
+// 保存删除操作
+function saveDeleteAlerts() {
+    pendingDeleteAlerts.forEach(symbol => {
+        localStorage.removeItem(symbol + '_alert_price');
+        localStorage.removeItem(symbol + '_alerted');
+        console.log(`已移除 ${symbol} 的提醒价`);
+    });
+    
+    if (pendingDeleteAlerts.length > 0) {
+        alert(`已移除 ${pendingDeleteAlerts.length} 个提醒价`);
+    }
+    
+    alertListModal.classList.remove('show');
+    pendingDeleteAlerts = [];
+}
+
+// 监听表格行的右键点击事件
+document.getElementById('table').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    // 查找最近的 tr 元素
+    const tr = e.target.closest('tr');
+    if (!tr || tr.rowIndex === 0 || tr.dataset.marketIndex === 'true') {
+        // 表头和固定指数行不显示股票操作菜单
+        contextMenu.style.display = 'none';
+        return;
+    }
+    
+    // 获取股票代码
+    const tdSymbol = tr.querySelector('td[id$="current"]');
+    if (!tdSymbol) {
+        contextMenu.style.display = 'none';
+        return;
+    }
+    
+    const symbolId = tdSymbol.id; // 例如 "hk00700current"
+    // 从 ID 中提取股票代码（移除 "current" 后缀）
+    currentRightClickSymbol = symbolId.replace('current', '');
+    
+    // 获取股票名称
+    const tdName = tr.querySelector('td.tdStart');
+    currentRightClickName = tdName ? tdName.textContent : currentRightClickSymbol;
+    
+    console.log(`右键点击股票：${currentRightClickName} (${currentRightClickSymbol})`);
+    
+    // 获取菜单实际尺寸
+    contextMenu.style.display = 'block';
+    const menuRect = contextMenu.getBoundingClientRect();
+    const menuWidth = menuRect.width;
+    const menuHeight = menuRect.height;
+    
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    
+    let left = e.clientX;
+    let top = e.clientY;
+    
+    // 检查右侧是否超出，如果超出则向左显示
+    if (left + menuWidth > viewportWidth) {
+        left = viewportWidth - menuWidth - 5; // 留 5px 边距
+    }
+    
+    // 检查底部是否超出，如果超出则向上显示
+    if (top + menuHeight > viewportHeight) {
+        top = viewportHeight - menuHeight - 5; // 留 5px 边距
+    }
+    
+    // 确保不会超出左边界
+    if (left < 5) {
+        left = 5;
+    }
+    
+    // 确保不会超出上边界
+    if (top < 5) {
+        top = 5;
+    }
+    
+    contextMenu.style.left = left + 'px';
+    contextMenu.style.top = top + 'px';
+    
+    return false;
+});
+
+// 点击其他地方时隐藏右键菜单
+document.addEventListener('click', () => {
+    contextMenu.style.display = 'none';
+});
+
+// 点击右键菜单中的"设置提醒价"选项
+document.getElementById('context-add-alert').addEventListener('click', () => {
+    if (currentRightClickSymbol) {
+        // 显示弹窗
+        alertStockNameLabel.textContent = `股票：${currentRightClickName}`;
+        alertStockCodeInput.value = currentRightClickSymbol;
+        alertPriceInput.value = '';
+        alertPriceModal.classList.add('show');
+        alertPriceInput.focus();
+    }
+    contextMenu.style.display = 'none';
+});
+
+// 取消按钮
+if (alertCancelBtn) {
+    alertCancelBtn.addEventListener('click', () => {
+        alertPriceModal.classList.remove('show');
+        currentRightClickSymbol = null;
+        currentRightClickName = null;
+    });
+}
+
+// 确认按钮
+if (alertConfirmBtn) {
+    alertConfirmBtn.addEventListener('click', () => {
+        saveAlertPrice();
+    });
+}
+
+// 弹窗中按回车确认
+if (alertPriceInput) {
+    alertPriceInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            saveAlertPrice();
+        }
+    });
+}
+
+// 点击弹窗背景关闭
+if (alertPriceModal) {
+    alertPriceModal.addEventListener('click', (e) => {
+        if (e.target === alertPriceModal) {
+            alertPriceModal.classList.remove('show');
+            currentRightClickSymbol = null;
+            currentRightClickName = null;
+        }
+    });
+}
+
+// 保存提醒价
+function saveAlertPrice() {
+    const price = alertPriceInput.value.trim();
+    
+    if (!price || isNaN(parseFloat(price))) {
+        alert('请输入有效的价格');
+        return;
+    }
+    
+    if (!currentRightClickSymbol) {
+        alert('未选择股票');
+        return;
+    }
+    
+    // 保存提醒价到 localStorage
+    localStorage.setItem(currentRightClickSymbol + '_alert_price', price);
+    // 重置已提醒状态
+    localStorage.removeItem(currentRightClickSymbol + '_alerted');
+    
+    console.log(`已设置 ${currentRightClickName} (${currentRightClickSymbol}) 的提醒价为 ${price}`);
+    
+    // 关闭弹窗
+    alertPriceModal.classList.remove('show');
+    currentRightClickSymbol = null;
+    currentRightClickName = null;
+}
+
+// ============ 窗口透明度控制功能 ============
+
+let windowOpacity = 0.9; // 默认透明度
+const opacityStep = 0.1; // 每次调整的步长
+
+// 设置窗口透明度
+function setWindowOpacity(opacity) {
+    windowOpacity = Math.max(0.1, Math.min(1.0, opacity)); // 限制在 0.1 到 1.0 之间
+    ipcRenderer.send('set-opacity', windowOpacity.toString());
+    console.log('窗口透明度已设置为:', windowOpacity);
+}
+
+// 监听全局键盘事件，用于调整透明度（Ctrl + 上/下箭头）
+window.addEventListener('keydown', (event) => {
+    if (event.ctrlKey && event.key === 'ArrowUp') {
+        // Ctrl + 上箭头：增加不透明度
+        event.preventDefault();
+        setWindowOpacity(windowOpacity + opacityStep);
+    } else if (event.ctrlKey && event.key === 'ArrowDown') {
+        // Ctrl + 下箭头：降低不透明度
+        event.preventDefault();
+        setWindowOpacity(windowOpacity - opacityStep);
+    }
+});
+
+// ============ 原有功能 ============
 
 let lastPrices = {}; // 用于记录每只股票的上一次价格
 

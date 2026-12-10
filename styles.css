@@ -4,6 +4,41 @@ body {
     font-size: 12px; /* 设置 body 的字体大小 */
 }
 
+.market-overview {
+    padding: 2px 4px 3px;
+    border-bottom: 1px solid #ddd;
+    background: rgba(255, 255, 255, 0.35);
+    font-variant-numeric: tabular-nums;
+}
+
+.market-breadth {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+    text-align: center;
+    font-size: inherit;
+    line-height: 1;
+}
+
+.market-count {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.market-count strong {
+    font-weight: bold;
+}
+
+.market-index-row td {
+    padding: 5px 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+.market-index-name {
+    font-weight: bold;
+}
+
 table {
     width: 100%;
     font-size: 10px; /* 将表格的字体大小设置为 10px */
@@ -20,7 +55,7 @@ table {
     overflow: hidden;
     text-overflow: ellipsis;
     padding: 8px 4px;
-    font-size: 9px; /* 将表格单元格的字体大小设置为 12px */
+    font-size: inherit; /* 继承父元素的字体大小 */
 }
 
 td {
@@ -73,4 +108,313 @@ input {
 .hide-ma .col-20, 
 .hide-ma .col-60 {
     display: none;
+}
+
+/* 主题切换按钮样式 */
+#theme-toggle,
+#alert-bell {
+    background-color: #f0f0f0 !important;
+    color: #333 !important;
+    border: 0.8px solid #ccc;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-size: 10px;
+    cursor: pointer;
+    outline: none;
+    margin-left: 5px;
+    font-weight: bold;
+}
+
+#theme-toggle:hover,
+#alert-bell:hover {
+    background-color: #e0e0e0 !important;
+}
+
+body.dark-mode #theme-toggle,
+body.dark-mode #alert-bell {
+    background-color: #333 !important;
+    color: #fff !important;
+    border-color: #555;
+}
+
+body.dark-mode #theme-toggle:hover,
+body.dark-mode #alert-bell:hover {
+    background-color: #444 !important;
+}
+
+/* 深色模式样式 */
+body.dark-mode {
+    background: #1a1a1a !important;
+    color: #ffffff !important;
+}
+
+body.dark-mode .market-overview {
+    background: rgba(42, 42, 42, 0.45);
+    border-bottom-color: #444;
+}
+
+body.dark-mode table {
+    color: #ffffff !important;
+}
+
+body.dark-mode .tdStart {
+    color: #ffffff !important;
+}
+
+body.dark-mode #theme-toggle {
+    background-color: #333 !important;
+    color: #fff !important;
+    border-color: #555;
+}
+
+body.dark-mode #theme-toggle:hover {
+    background-color: #444 !important;
+}
+
+body.dark-mode input {
+    background-color: #333 !important;
+    color: #ccc !important;
+}
+
+body.dark-mode .held-stock {
+    color: #ff6b5b !important;
+}
+
+/* 字体大小调整按钮样式 */
+#font-decrease,
+#font-increase {
+    background-color: #f0f0f0 !important;
+    color: #333 !important;
+    border: 0.8px solid #ccc;
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-size: 10px;
+    cursor: pointer;
+    outline: none;
+    margin-left: 5px;
+    font-weight: bold;
+}
+
+#font-decrease:hover,
+#font-increase:hover {
+    background-color: #e0e0e0 !important;
+}
+
+body.dark-mode #font-decrease,
+body.dark-mode #font-increase {
+    background-color: #333 !important;
+    color: #fff !important;
+    border-color: #555;
+}
+
+body.dark-mode #font-decrease:hover,
+body.dark-mode #font-increase:hover {
+    background-color: #444 !important;
+}
+
+/* 股票涨幅颜色样式 */
+.stock-up {
+    color: #e60000 !important; /* 红色 - 涨 */
+}
+
+.stock-down {
+    color: #00aa00 !important; /* 绿色 - 跌 */
+}
+
+.stock-unchanged {
+    color: inherit; /* 保持原色 - 不涨不跌 */
+}
+
+/* 深色模式下的颜色 */
+body.dark-mode .stock-up {
+    color: #ff3333 !important; /* 亮红色 - 涨 */
+}
+
+body.dark-mode .stock-down {
+    color: #00ff00 !important; /* 亮绿色 - 跌 */
+}
+
+/* 右键菜单样式 */
+.context-menu {
+    position: fixed;
+    background: #fff;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    padding: 4px 0;
+    z-index: 9999;
+    display: none;
+    min-width: 150px;
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+body.dark-mode .context-menu {
+    background: #2a2a2a;
+    border-color: #444;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+.context-menu-item {
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    color: #333;
+}
+
+body.dark-mode .context-menu-item {
+    color: #fff;
+}
+
+.context-menu-item:hover {
+    background: #f0f0f0;
+}
+
+body.dark-mode .context-menu-item:hover {
+    background: #3a3a3a;
+}
+
+/* 提醒价弹窗样式 */
+.alert-price-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0,0,0,0.5);
+    display: none;
+    justify-content: center;
+    align-items: center;
+    z-index: 1001;
+}
+
+.alert-price-modal.show {
+    display: flex;
+}
+
+.alert-price-content {
+    background: #fff;
+    padding: 15px;
+    border-radius: 8px;
+    width: 85%;
+    max-width: 280px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+}
+
+body.dark-mode .alert-price-content {
+    background: #2a2a2a;
+}
+
+.alert-price-title {
+    font-size: 14px;
+    font-weight: bold;
+    margin-bottom: 15px;
+    color: #333;
+}
+
+body.dark-mode .alert-price-title {
+    color: #fff;
+}
+
+.alert-price-input-group {
+    margin-bottom: 15px;
+}
+
+.alert-price-input-group label {
+    display: block;
+    margin-bottom: 5px;
+    font-size: 12px;
+    color: #666;
+}
+
+body.dark-mode .alert-price-input-group label {
+    color: #aaa;
+}
+
+/* 弹窗输入框样式 - 覆盖全局 input 样式 */
+.modal-input,
+.alert-price-input-group input {
+    width: 100% !important;
+    padding: 8px !important;
+    border: 1px solid #ccc !important;
+    border-radius: 4px !important;
+    font-size: 13px !important;
+    box-sizing: border-box !important;
+    display: block !important;
+    visibility: visible !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    position: static !important;
+    background: #fff !important;
+    color: #333 !important;
+    outline: none !important;
+    margin-bottom: 8px !important;
+}
+
+body.dark-mode .modal-input,
+body.dark-mode .alert-price-input-group input {
+    background: #333 !important;
+    border-color: #555 !important;
+    color: #fff !important;
+}
+
+.alert-price-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.alert-price-btn {
+    padding: 6px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.alert-price-btn.cancel {
+    background: #f0f0f0;
+    color: #333;
+}
+
+.alert-price-btn.confirm {
+    background: #007bff;
+    color: #fff;
+}
+
+body.dark-mode .alert-price-btn.cancel {
+    background: #444;
+    color: #fff;
+}
+
+body.dark-mode .alert-price-btn.confirm {
+    background: #0056b3;
+}
+
+.alert-price-btn:hover {
+    opacity: 0.9;
+}
+
+/* 盈亏显示样式 */
+.profit-display {
+    font-size: 0.85em; /* 字体小一号 */
+    margin-left: 5px;
+    font-weight: normal;
+}
+
+.profit-up {
+    color: #e60000 !important; /* 红色 - 盈利 */
+}
+
+.profit-down {
+    color: #00aa00 !important; /* 绿色 - 亏损 */
+}
+
+/* 深色模式下的颜色 */
+body.dark-mode .profit-up {
+    color: #ff3333 !important; /* 亮红色 - 盈利 */
+}
+
+body.dark-mode .profit-down {
+    color: #00ff00 !important; /* 亮绿色 - 亏损 */
 }

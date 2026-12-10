@@ -34,23 +34,136 @@
   </head>
   <body>
 
+    <div id="market-overview" class="market-overview">
+      <div class="market-breadth" title="沪深两市涨跌平家数">
+        <span class="market-count stock-up" aria-label="上涨家数"><strong id="market-up-count">--</strong></span>
+        <span class="market-count stock-down" aria-label="下跌家数"><strong id="market-down-count">--</strong></span>
+        <span class="market-count" aria-label="平盘家数"><strong id="market-flat-count">--</strong></span>
+      </div>
+    </div>
+
     <table id="table">
         <tr>
           <td class="tdStart">
             <div class="header-row">
-              <span>进程</span>
+      <span>进程</span>
+      <button id="theme-toggle">🌙</button>
+      <button id="alert-bell">🔔</button>
+            </div>
+          </td>
+          <td class="tdCenter">
+            <div class="header-row">
+              <span>CPU</span>
+              <button id="font-increase">A+</button>
+              <button id="font-decrease">A-</button>
+            </div>
+          </td>
+          <td class="tdCenter">
+            <div class="header-row">
+              <span>磁盘</span>
               <button id="ma-toggle">MA</button>
             </div>
           </td>
-          <td class="tdCenter">CPU</td>
-          <td class="tdCenter">磁盘</td>
           <td class="tdEnd col-10">MA5</td>
           <td class="tdEnd col-20">MA10</td>
           <td class="tdEnd col-60">MA20</td>
         </tr>
+        <tr class="market-index-row" data-market-index="true" data-market-symbol="SH000001" title="上证指数 000001">
+          <td class="tdStart market-index-name">沪</td>
+          <td id="market-sh-current" class="tdCenter market-index-current">--</td>
+          <td id="market-sh-percent" class="tdCenter market-index-percent">--</td>
+          <td class="tdEnd col-10"></td>
+          <td class="tdEnd col-20"></td>
+          <td class="tdEnd col-60"></td>
+        </tr>
+        <tr class="market-index-row" data-market-index="true" data-market-symbol="SZ399001" title="深证成指 399001">
+          <td class="tdStart market-index-name">深</td>
+          <td id="market-sz-current" class="tdCenter market-index-current">--</td>
+          <td id="market-sz-percent" class="tdCenter market-index-percent">--</td>
+          <td class="tdEnd col-10"></td>
+          <td class="tdEnd col-20"></td>
+          <td class="tdEnd col-60"></td>
+        </tr>
+        <tr class="market-index-row" data-market-index="true" data-market-symbol="SZ399006" title="创业板指 399006">
+          <td class="tdStart market-index-name">创</td>
+          <td id="market-cy-current" class="tdCenter market-index-current">--</td>
+          <td id="market-cy-percent" class="tdCenter market-index-percent">--</td>
+          <td class="tdEnd col-10"></td>
+          <td class="tdEnd col-20"></td>
+          <td class="tdEnd col-60"></td>
+        </tr>
     </table>
 
     <input id="input" />
+
+    <!-- 右键菜单 -->
+    <div id="context-menu" class="context-menu">
+        <div class="context-menu-item" id="context-add-alert">设置提醒价</div>
+        <div class="context-menu-item" id="context-add-cost">设置成本价</div>
+        <div class="context-menu-item" id="context-remove-stock" style="color: #ff4444;">删除股票</div>
+    </div>
+
+    <!-- 删除确认弹窗 -->
+    <div id="remove-confirm-modal" class="alert-price-modal">
+        <div class="alert-price-content">
+            <div class="alert-price-title" style="color: #ff4444;">确认删除</div>
+            <div style="margin-bottom: 15px; font-size: 13px;">
+                确定要删除股票 <span id="remove-stock-name" style="font-weight: bold; color: #ff4444;"></span> 吗？
+            </div>
+            <div class="alert-price-buttons">
+                <button class="alert-price-btn cancel" id="remove-cancel">取消</button>
+                <button class="alert-price-btn confirm" id="remove-confirm" style="background: #ff4444;">删除</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 提醒价弹窗 -->
+    <div id="alert-price-modal" class="alert-price-modal">
+        <div class="alert-price-content">
+            <div class="alert-price-title">设置提醒价</div>
+            <div class="alert-price-input-group">
+                <label id="alert-stock-name">股票名称</label>
+                <input type="text" id="alert-stock-code" class="modal-input" placeholder="股票代码" readonly>
+                <input type="number" id="alert-price-input" class="modal-input" placeholder="请输入提醒价" step="0.01">
+            </div>
+            <div class="alert-price-buttons">
+                <button class="alert-price-btn cancel" id="alert-cancel">取消</button>
+                <button class="alert-price-btn confirm" id="alert-confirm">确认</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 提醒价列表弹窗 -->
+    <div id="alert-list-modal" class="alert-price-modal">
+        <div class="alert-price-content" style="max-width: 350px;">
+            <div class="alert-price-title">已设置提醒价的股票</div>
+            <div style="font-size: 11px; color: #666; margin-bottom: 10px;">点击 - 号标记删除，点击保存按钮确认删除</div>
+            <div id="alert-list-content" style="max-height: 250px; overflow-y: auto; margin-bottom: 15px;">
+                <!-- 动态生成列表 -->
+            </div>
+            <div class="alert-price-buttons">
+                <button class="alert-price-btn cancel" id="alert-list-close">关闭</button>
+                <button class="alert-price-btn confirm" id="alert-list-save">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 成本价弹窗 -->
+    <div id="cost-price-modal" class="alert-price-modal">
+        <div class="alert-price-content">
+            <div class="alert-price-title">设置成本价</div>
+            <div class="alert-price-input-group">
+                <label id="cost-stock-name">股票名称</label>
+                <input type="text" id="cost-stock-code" class="modal-input" placeholder="股票代码" readonly>
+                <input type="number" id="cost-price-input" class="modal-input" placeholder="请输入成本价" step="0.01">
+                <input type="number" id="cost-shares-input" class="modal-input" placeholder="请输入持股数" step="1">
+            </div>
+            <div class="alert-price-buttons">
+                <button class="alert-price-btn cancel" id="cost-cancel">取消</button>
+                <button class="alert-price-btn confirm" id="cost-confirm">确认</button>
+            </div>
+        </div>
+    </div>
 
     <script src="./renderer.js"></script>
 
