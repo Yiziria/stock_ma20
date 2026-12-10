@@ -5,6 +5,7 @@ const MARKET_QUOTE_URL = 'https://qt.gtimg.cn/q=';
 const MARKET_INDEX_SYMBOLS = ['sh000001', 'sz399001', 'sz399006'];
 const MARKET_BREADTH_SYMBOLS = ['bkqtRank_A_sh', 'bkqtRank_A_sz'];
 const MARKET_REQUEST_TIMEOUT = 8000;
+const TITLE_BAR_HEIGHT = 28;
 
 function requestText(url, redirectCount = 0) {
   return new Promise((resolve, reject) => {
@@ -141,6 +142,12 @@ const createWindow = () => {
       width: 300,
       height: 360,
       opacity: opacity,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: {
+        color: '#fcfafa',
+        symbolColor: '#555555',
+        height: TITLE_BAR_HEIGHT
+      },
       webPreferences: {
         nodeIntegration: true,
         // 官网似乎说是默认 false，但是这里必须设置 contextIsolation
@@ -149,7 +156,18 @@ const createWindow = () => {
     // 保持窗口在最上层
     alwaysOnTop: true
     })
-  
+
+    ipcMain.on('set-titlebar-theme', (event, isDarkMode) => {
+      if (win.isDestroyed()) {
+        return;
+      }
+      win.setTitleBarOverlay({
+        color: isDarkMode ? '#1a1a1a' : '#fcfafa',
+        symbolColor: isDarkMode ? '#ffffff' : '#555555',
+        height: TITLE_BAR_HEIGHT
+      });
+    });
+
     win.loadFile('index.html')
     //打开开发者工具
     // win.webContents.openDevTools()

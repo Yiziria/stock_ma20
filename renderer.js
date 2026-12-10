@@ -787,6 +787,7 @@ if (themeToggleButton) {
             themeToggleButton.textContent = '🌙';
         }
         localStorage.setItem('dark_mode', darkMode ? 'true' : 'false');
+        ipcRenderer.send('set-titlebar-theme', darkMode);
     });
 
     // 从 localStorage 恢复主题状态
@@ -798,6 +799,7 @@ if (themeToggleButton) {
             themeToggleButton.textContent = '☀️';
         }
     }
+    ipcRenderer.send('set-titlebar-theme', darkMode);
 }
 
 // 字体大小调整功能 - 使用 setTimeout 确保 DOM 已加载

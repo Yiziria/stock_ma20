@@ -2,10 +2,21 @@ body {
     background: #fcfafa;
     color: rgb(10, 10, 10);
     font-size: 12px; /* 设置 body 的字体大小 */
+    margin: 0;
+}
+
+.window-drag-region {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 138px;
+    height: 28px;
+    z-index: 9998;
+    -webkit-app-region: drag;
 }
 
 .market-overview {
-    padding: 2px 4px 3px;
+    padding: 30px 4px 3px;
     border-bottom: 1px solid #ddd;
     background: rgba(255, 255, 255, 0.35);
     font-variant-numeric: tabular-nums;
