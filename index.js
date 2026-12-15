@@ -5,9 +5,25 @@ const MARKET_QUOTE_URL = 'https://qt.gtimg.cn/q=';
 const MARKET_INDEX_SYMBOLS = ['sh000001', 'sz399001', 'sz399006'];
 const MARKET_BREADTH_SYMBOLS = ['bkqtRank_A_sh', 'bkqtRank_A_sz'];
 const MARKET_REQUEST_TIMEOUT = 8000;
+const SECTOR_REQUEST_TIMEOUT = 6000;
+const EASTMONEY_QUOTE_API = 'https://push2.eastmoney.com/api/qt';
+const EASTMONEY_SEARCH_API = 'https://searchapi.eastmoney.com/api/suggest/get';
+const EASTMONEY_HEADERS = {
+  Accept: 'application/json, text/plain, */*',
+  Referer: 'https://quote.eastmoney.com/'
+};
 const TITLE_BAR_HEIGHT = 28;
+const stockIndustryCache = new Map();
+const industryBoardCache = new Map();
 
-function requestText(url, redirectCount = 0) {
+function requestText(url, options = {}) {
+  const {
+    encoding = 'latin1',
+    headers = {},
+    timeout = MARKET_REQUEST_TIMEOUT,
+    redirectCount = 0
+  } = options;
+
   return new Promise((resolve, reject) => {
     const request = https.get(url, {
       headers: {
@@ -15,7 +31,8 @@ function requestText(url, redirectCount = 0) {
         'Accept-Language': 'zh-CN,zh;q=0.9',
         'Cache-Control': 'no-cache',
         Referer: 'https://gu.qq.com/',
-        'User-Agent': 'Mozilla/5.0'
+        'User-Agent': 'Mozilla/5.0',
+        ...headers
       }
     }, (response) => {
       if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
@@ -24,7 +41,10 @@ function requestText(url, redirectCount = 0) {
           reject(new Error('行情接口重定向次数过多'));
           return;
         }
-        requestText(new URL(response.headers.location, url).toString(), redirectCount + 1).then(resolve, reject);
+        requestText(new URL(response.headers.location, url).toString(), {
+          ...options,
+          redirectCount: redirectCount + 1
+        }).then(resolve, reject);
         return;
       }
 
@@ -35,8 +55,7 @@ function requestText(url, redirectCount = 0) {
       }
 
       let body = '';
-      // 接口使用 GBK 编码，这里只解析 ASCII 数字和分隔符，无需转码。
-      response.setEncoding('latin1');
+      response.setEncoding(encoding);
       response.on('data', (chunk) => {
         body += chunk;
         if (body.length > 512 * 1024) {
@@ -46,13 +65,40 @@ function requestText(url, redirectCount = 0) {
       response.on('end', () => {
         resolve(body);
       });
+      response.on('error', reject);
     });
 
-    request.setTimeout(MARKET_REQUEST_TIMEOUT, () => {
+    request.setTimeout(timeout, () => {
       request.destroy(new Error('行情接口请求超时'));
     });
     request.on('error', reject);
   });
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function requestJson(url, attempts = 2) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const body = await requestText(url, {
+        encoding: 'utf8',
+        headers: EASTMONEY_HEADERS,
+        timeout: SECTOR_REQUEST_TIMEOUT
+      });
+      return JSON.parse(body);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        await wait(attempt * 300);
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 function parseTencentQuotes(body) {
@@ -117,6 +163,161 @@ async function getMarketOverview() {
 }
 
 ipcMain.handle('get-market-overview', getMarketOverview);
+
+function normalizeWatchSymbol(value) {
+  const normalized = String(value || '').trim().toUpperCase();
+  const aShare = /^(SH|SZ)(\d{6})$/.exec(normalized);
+  if (aShare) {
+    return `${aShare[1]}${aShare[2]}`;
+  }
+
+  const hkShare = /^(?:HK\.?)?(\d{5})$/.exec(normalized);
+  if (hkShare) {
+    return `HK${hkShare[1]}`;
+  }
+
+  return null;
+}
+
+function toEastmoneyStockSecid(normalizedSymbol) {
+  const aShare = /^(SH|SZ)(\d{6})$/.exec(normalizedSymbol);
+  if (aShare) {
+    return `${aShare[1] === 'SH' ? 1 : 0}.${aShare[2]}`;
+  }
+
+  const hkShare = /^HK(\d{5})$/.exec(normalizedSymbol);
+  if (hkShare) {
+    return `116.${hkShare[1]}`;
+  }
+
+  return null;
+}
+
+async function getStockIndustry(normalizedSymbol) {
+  if (stockIndustryCache.has(normalizedSymbol)) {
+    return stockIndustryCache.get(normalizedSymbol);
+  }
+
+  const secid = toEastmoneyStockSecid(normalizedSymbol);
+  if (!secid) {
+    return null;
+  }
+
+  try {
+    const response = await requestJson(
+      `${EASTMONEY_QUOTE_API}/stock/get?secid=${encodeURIComponent(secid)}&fields=f57,f58,f127`
+    );
+    const industry = response?.data?.f127;
+    if (typeof industry === 'string' && industry.trim()) {
+      const normalizedIndustry = industry.trim();
+      stockIndustryCache.set(normalizedSymbol, normalizedIndustry);
+      return normalizedIndustry;
+    }
+  } catch (error) {
+    console.warn(`获取股票 ${normalizedSymbol} 的行业分类失败:`, error.message);
+  }
+
+  return null;
+}
+
+async function getIndustryBoardCode(industryName) {
+  if (industryBoardCache.has(industryName)) {
+    return industryBoardCache.get(industryName);
+  }
+
+  try {
+    const response = await requestJson(
+      `${EASTMONEY_SEARCH_API}?input=${encodeURIComponent(industryName)}&type=14&count=20`
+    );
+    const candidates = response?.QuotationCodeTable?.Data || [];
+    const board = candidates.find((item) =>
+      item?.Name === industryName &&
+      item?.SecurityTypeName === '板块' &&
+      String(item?.MktNum) === '90' &&
+      /^BK\d+$/.test(item?.Code || '')
+    );
+
+    if (board) {
+      industryBoardCache.set(industryName, board.Code);
+      return board.Code;
+    }
+
+    industryBoardCache.set(industryName, null);
+  } catch (error) {
+    console.warn(`获取行业板块 ${industryName} 的代码失败:`, error.message);
+  }
+
+  return null;
+}
+
+async function getStockSectorQuotes(symbols) {
+  const requestedSymbols = Array.isArray(symbols)
+    ? [...new Set(symbols.map((symbol) => String(symbol || '').trim()).filter(Boolean))].slice(0, 100)
+    : [];
+  if (requestedSymbols.length === 0) {
+    return [];
+  }
+
+  const normalizedByOriginal = new Map();
+  const uniqueNormalized = new Set();
+  requestedSymbols.forEach((symbol) => {
+    const normalized = normalizeWatchSymbol(symbol);
+    normalizedByOriginal.set(symbol, normalized);
+    if (normalized) {
+      uniqueNormalized.add(normalized);
+    }
+  });
+
+  const industryEntries = [];
+  for (const normalized of uniqueNormalized) {
+    industryEntries.push([normalized, await getStockIndustry(normalized)]);
+  }
+  const industryByNormalized = new Map(industryEntries);
+  const uniqueIndustries = [...new Set(industryEntries.map(([, industry]) => industry).filter(Boolean))];
+  const boardEntries = [];
+  for (const industry of uniqueIndustries) {
+    boardEntries.push([industry, await getIndustryBoardCode(industry)]);
+  }
+  const boardByIndustry = new Map(boardEntries);
+  const uniqueBoardCodes = [...new Set(boardEntries.map(([, code]) => code).filter(Boolean))];
+  const quoteByBoardCode = new Map();
+
+  for (let index = 0; index < uniqueBoardCodes.length; index += 50) {
+    const batch = uniqueBoardCodes.slice(index, index + 50);
+    const secids = batch.map((code) => `90.${code}`).join(',');
+    try {
+      const response = await requestJson(
+        `${EASTMONEY_QUOTE_API}/ulist.np/get?fltt=2&secids=${encodeURIComponent(secids)}&fields=f12,f14,f3&_=${Date.now()}`
+      );
+      (response?.data?.diff || []).forEach((quote) => {
+        if (quote?.f12) {
+          quoteByBoardCode.set(quote.f12, quote);
+        }
+      });
+    } catch (error) {
+      console.warn('获取行业板块行情失败:', error.message);
+    }
+  }
+
+  return requestedSymbols.map((original) => {
+    const normalized = normalizedByOriginal.get(original);
+    const industry = normalized ? industryByNormalized.get(normalized) : null;
+    const boardCode = industry ? boardByIndustry.get(industry) : null;
+    const quote = boardCode ? quoteByBoardCode.get(boardCode) : null;
+    const hasPercent = quote?.f3 !== null && quote?.f3 !== undefined && quote?.f3 !== '';
+    const percent = hasPercent ? Number(quote.f3) : NaN;
+
+    return {
+      symbol: original,
+      key: normalized || original,
+      industry: industry || null,
+      name: quote?.f14 || industry || null,
+      percent: Number.isFinite(percent) ? percent : null
+    };
+  });
+}
+
+ipcMain.handle('get-stock-sectors', (event, symbols) => getStockSectorQuotes(symbols));
 
 const createWindow = () => {
     // 从 localStorage 获取透明度设置，默认 0.9

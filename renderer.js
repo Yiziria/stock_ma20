@@ -9,6 +9,8 @@ const MARKET_INDEX_CONFIG = {
     SZ399006: { name: '创', code: 'SZ399006', current: 'market-cy-current', percent: 'market-cy-percent' }
 };
 let marketOverviewRequestInFlight = false;
+let stockSectorRequestInFlight = false;
+let stockSectorQuotes = new Map();
 
 // 从 localStorage 中获取'codes'和'names'的数据
 let codes = getStorageData('codes')
@@ -26,6 +28,7 @@ refreshMarketOverview();
 if(codes.length > 0 && names.length > 0){
     console.log('启动时获取股票数据:', codes.join(',')); // 调试信息
     getStockData(true, codes.join(','));
+    refreshStockSectors();
 } else {
     console.log('启动时未获取股票数据，原因：codes 长度=', codes.length, 'names 长度=', names.length); // 调试信息
 }
@@ -154,6 +157,91 @@ function refreshMarketOverview() {
         });
 }
 
+function getSectorSymbolKey(value) {
+    const normalized = String(value || '').trim().toUpperCase();
+    const aShare = /^(SH|SZ)(\d{6})$/.exec(normalized);
+    if (aShare) {
+        return `${aShare[1]}${aShare[2]}`;
+    }
+
+    const hkShare = /^(?:HK\.?)?(\d{5})$/.exec(normalized);
+    if (hkShare) {
+        return `HK${hkShare[1]}`;
+    }
+
+    return normalized;
+}
+
+function getStockSectorSnapshotKey(symbols) {
+    return symbols.map(getSectorSymbolKey).filter(Boolean).sort().join(',');
+}
+
+function updateStockSectorDisplay(sectorKey) {
+    const sector = stockSectorQuotes.get(sectorKey);
+    document.querySelectorAll(`[data-sector-key="${sectorKey}"]`).forEach((element) => {
+        element.classList.remove('stock-up', 'stock-down', 'stock-unchanged');
+
+        if (!sector || (!sector.name && !sector.industry)) {
+            element.textContent = '';
+            element.removeAttribute('title');
+            return;
+        }
+
+        const boardName = sector.name || sector.industry;
+        const hasPercent = sector.percent !== null && sector.percent !== undefined && sector.percent !== '';
+        const percent = hasPercent ? Number(sector.percent) : NaN;
+        if (!Number.isFinite(percent)) {
+            element.textContent = `${boardName} --`;
+            element.title = `所属行业板块：${boardName}`;
+            return;
+        }
+
+        const percentText = `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+        element.textContent = `${boardName} ${percentText}`;
+        element.title = `所属行业板块：${boardName} ${percentText}`;
+        element.classList.add(percent > 0 ? 'stock-up' : percent < 0 ? 'stock-down' : 'stock-unchanged');
+    });
+}
+
+function refreshStockSectors() {
+    if (stockSectorRequestInFlight) {
+        return;
+    }
+
+    const requestedCodes = [...codes];
+    if (requestedCodes.length === 0) {
+        stockSectorQuotes.clear();
+        return;
+    }
+
+    const requestedSnapshot = getStockSectorSnapshotKey(requestedCodes);
+    stockSectorRequestInFlight = true;
+    ipcRenderer.invoke('get-stock-sectors', requestedCodes)
+        .then((items) => {
+            if (getStockSectorSnapshotKey(codes) !== requestedSnapshot) {
+                return;
+            }
+
+            stockSectorQuotes = new Map(
+                (items || [])
+                    .filter((item) => item && item.key)
+                    .map((item) => [item.key, item])
+            );
+            document.querySelectorAll('[data-sector-key]').forEach((element) => {
+                updateStockSectorDisplay(element.dataset.sectorKey);
+            });
+        })
+        .catch((error) => {
+            console.error('获取自选股行业板块失败:', error);
+        })
+        .finally(() => {
+            stockSectorRequestInFlight = false;
+            if (getStockSectorSnapshotKey(codes) !== requestedSnapshot) {
+                refreshStockSectors();
+            }
+        });
+}
+
 // 存储当前值等于 MA60 的股票信息
 let alertedStocks = new Set(); // 使用 Set 来存储已提醒的股票
 let alertMessages = []; // 存储待提醒的股票信息
@@ -222,6 +310,17 @@ function updateProfitDisplay(symbol, currentPrice, tdSymbol, tdProfit) {
     if (!currentPrice || isNaN(currentPrice)) {
         return;
     }
+
+    let nameElement = tdSymbol ? tdSymbol.querySelector('.stock-name') : null;
+    if (tdSymbol && !nameElement) {
+        nameElement = document.createElement('span');
+        nameElement.className = 'stock-name';
+        const existingName = tdSymbol.textContent;
+        tdSymbol.textContent = '';
+        nameElement.textContent = existingName;
+        tdSymbol.appendChild(nameElement);
+    }
+    const stockName = names[codes.indexOf(symbol)] || symbol;
     
     // 获取成本价和持股数
     const costPrice = parseFloat(localStorage.getItem(symbol + '_cost_price'));
@@ -231,8 +330,8 @@ function updateProfitDisplay(symbol, currentPrice, tdSymbol, tdProfit) {
     
     if (!costPrice || !shares) {
         // 没有设置成本价，不显示盈亏
-        if (tdSymbol) {
-            tdSymbol.innerHTML = names[codes.indexOf(symbol)] || symbol;
+        if (nameElement) {
+            nameElement.textContent = stockName;
         }
         return;
     }
@@ -245,10 +344,13 @@ function updateProfitDisplay(symbol, currentPrice, tdSymbol, tdProfit) {
     console.log(`盈亏计算 ${symbol}: profit=${profit}, class=${profitClass}`);
     
     // 更新股票名称显示，格式：股票名称 (+/-盈亏)
-    const stockName = names[codes.indexOf(symbol)] || symbol;
-    if (tdSymbol) {
-        tdSymbol.innerHTML = `${stockName}<span class="profit-display ${profitClass}">(${profitSign}${profit.toFixed(0)})</span>`;
-        console.log(`已更新盈亏显示：${tdSymbol.innerHTML}`);
+    if (nameElement) {
+        nameElement.textContent = stockName;
+        const profitElement = document.createElement('span');
+        profitElement.className = `profit-display ${profitClass}`;
+        profitElement.textContent = `(${profitSign}${profit.toFixed(0)})`;
+        nameElement.appendChild(profitElement);
+        console.log(`已更新盈亏显示：${nameElement.textContent}`);
     }
 }
 
@@ -332,6 +434,7 @@ setInterval(() => {
         refreshMarketOverview();
         if (codes.length > 0) {
             getStockData(false, codes.join(',')); // 获取股票数据
+            refreshStockSectors();
         }
     }
 }, REALTIME_REFRESH_INTERVAL);
@@ -582,6 +685,7 @@ input.addEventListener('keydown', (e) => {
                 setMarketIndexVisible(marketIndex, true);
             } else {
                 addStocksFromCommand(keys);
+                refreshStockSectors();
             }
             sortTableByHeldStatus();
         } else if (keys[0] == 'remove' && keys.length > 1) {
@@ -607,6 +711,7 @@ input.addEventListener('keydown', (e) => {
                     localStorage.removeItem(code + '_held'); // 清理持仓标记
                     
                     getStockData(false, codes.join(','));
+                    refreshStockSectors();
                 }
             }
         } else if (keys[0] == 'clear') {
@@ -625,6 +730,7 @@ input.addEventListener('keydown', (e) => {
                 }
             });
             getStockData(false, codes.join(','));
+            refreshStockSectors();
         }
         localStorage.setItem('codes', codes.join(','));
         localStorage.setItem('names', names.join(','));
@@ -674,8 +780,18 @@ function createStockTr(stock) {
 
     let tdSymbol = document.createElement('td');
     tdSymbol.setAttribute('id', symbol + 'symbol');
-    tdSymbol.innerHTML = stockName;
-    tdSymbol.className = 'tdStart';
+    tdSymbol.className = 'tdStart stock-name-cell';
+
+    const nameElement = document.createElement('span');
+    nameElement.className = 'stock-name';
+    nameElement.textContent = stockName || symbol;
+
+    const sectorElement = document.createElement('span');
+    sectorElement.className = 'stock-sector';
+    sectorElement.dataset.sectorKey = getSectorSymbolKey(symbol);
+
+    tdSymbol.appendChild(nameElement);
+    tdSymbol.appendChild(sectorElement);
 
     let tdCurrent = document.createElement('td');
     tdCurrent.setAttribute('id', symbol + 'current');
@@ -706,6 +822,7 @@ function createStockTr(stock) {
     tr.appendChild(tdMA20); // 添加 MA20 单元格
 
     document.getElementById('table').appendChild(tr);
+    updateStockSectorDisplay(sectorElement.dataset.sectorKey);
     return tr;
 }
 
@@ -958,6 +1075,7 @@ function confirmRemoveStock() {
         // 更新 localStorage
         localStorage.setItem('codes', codes.join(','));
         localStorage.setItem('names', names.join(','));
+        refreshStockSectors();
         
         console.log(`已删除股票：${name} (${symbol})`);
     }
@@ -1209,7 +1327,9 @@ document.getElementById('table').addEventListener('contextmenu', (e) => {
     
     // 获取股票名称
     const tdName = tr.querySelector('td.tdStart');
-    currentRightClickName = tdName ? tdName.textContent : currentRightClickSymbol;
+    currentRightClickName = tdName
+        ? (tdName.querySelector('.stock-name')?.textContent || tdName.textContent)
+        : currentRightClickSymbol;
     
     console.log(`右键点击股票：${currentRightClickName} (${currentRightClickSymbol})`);
     

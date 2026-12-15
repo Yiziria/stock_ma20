@@ -91,6 +91,20 @@ td {
     text-align: start;
 }
 
+.stock-name,
+.stock-sector {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stock-sector {
+    margin-top: 1px;
+    font-size: 0.82em;
+    line-height: 1.15;
+}
+
 .tdEnd {
     text-align: end;
 }
